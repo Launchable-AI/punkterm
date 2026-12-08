@@ -37,6 +37,12 @@ A theme counts as light when its `surface` luminance is above 0.5
 (`Theme::is_light`).
 
 Panes not detected as Claude get nothing, so shells never see stray text.
+The report is typed into the pane like input, so it goes to whatever has the
+keyboard there: in the editor Claude opens with **Ctrl+G** it would be Esc,
+then `n` (vim drops out of insert mode and repeats its last search). So a
+session is told once, and told again on first detection only after it has
+stopped looking like Claude for a minute (Claude quit and started again), not
+each time the editor hides Claude's screen.
 
 ### Inside tmux
 

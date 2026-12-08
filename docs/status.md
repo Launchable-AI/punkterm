@@ -13,6 +13,16 @@ cc-rail's collector does, and shows it as the card's chip and activity line:
 | Idle | `IDLE` | A Claude session doing nothing |
 | Shell | none | Not a Claude session |
 
+A pane counts as a Claude session when its title starts with Claude's
+spinner mark (`✳ …`), when it is working, or when Claude's input shows at
+rest: its footer in any mode (`? for shortcuts`, `⏵⏵ auto mode on`,
+`⏸ plan mode on`, "shift+tab to cycle"), or its prompt box, a `❯` row
+between two rules. A bare `-- INSERT --` doesn't count: vim shows it too,
+including the editor Ctrl+G opens from Claude. The title alone isn't enough: an inline
+image's command can land there, and after punkterm restarts it only has the
+window's name. Anything that treats Claude differently, such as Ctrl+V
+bringing a clipboard image over ssh ([paste.md](paste.md)), depends on this.
+
 A Blocked session's card is marked only by its solid red `INPUT` chip and its
 red "awaiting permission" line; the card itself is highlighted only when it
 is the selected session, so the two are never confused. (In the Ctrl+Shift+D

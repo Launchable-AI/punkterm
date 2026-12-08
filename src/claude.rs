@@ -61,8 +61,25 @@ pub fn read<T>(term: &Term<T>, title: &str) -> Reading {
         }
     }
     let (background, background_busy) = background(&rows);
-    let claude = titled_claude(title) || working || tail.iter().any(|r| r.contains("? for shortcuts"));
+    let claude = titled_claude(title) || working || idle_claude(tail);
     Reading { claude, blocked, working, activity, background, background_busy }
+}
+
+/// Claude Code's input at rest: its footer (whichever mode it is in), or
+/// its prompt box, a `❯` row between two rules. The title alone can't be
+/// trusted: an inline image's command can land there, and after a restart
+/// punkterm only has the window's name.
+fn idle_claude(tail: &[String]) -> bool {
+    // Not vim's "-- INSERT --" alone: Ctrl+G's editor shows it too, and
+    // must not count as Claude (see `detect`'s theme report).
+    const FOOTER: [&str; 5] = ["? for shortcuts", "shift+tab to cycle", "⏵⏵ ", "⏸ plan mode", "auto mode on"];
+    if tail.iter().any(|r| FOOTER.iter().any(|f| r.contains(f))) {
+        return true;
+    }
+    let rule = |r: &String| r.trim().chars().count() >= 20 && r.trim().chars().all(|c| c == '─');
+    tail.iter().enumerate().any(|(k, r)| {
+        rule(r) && tail.get(k + 1).is_some_and(|p| p.trim_start().starts_with('❯')) && tail[k + 2..].iter().take(8).any(rule)
+    })
 }
 
 /// What the session left running, as a short summary ("4 agents · 3
@@ -137,6 +154,21 @@ fn spinner_timer(r: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_footers() {
+        let rows = |s: &[&str]| s.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        let rule = "─".repeat(50);
+        assert!(idle_claude(&rows(&["  ? for shortcuts"])));
+        assert!(idle_claude(&rows(&["  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"])));
+        assert!(idle_claude(&rows(&["  ⏸ plan mode on (shift+tab to cycle)"])));
+        // The prompt box alone, multi-line input and all.
+        assert!(idle_claude(&rows(&[&rule, "❯ i dont see a close button", "  why is this harder", &rule, "  ● main"])));
+        assert!(!idle_claude(&rows(&["km@x1c ~ $ ls", "README.md  src", "km@x1c ~ $"])));
+        assert!(!idle_claude(&rows(&[&rule, "some table", &rule])));
+        // Vim, opened by Ctrl+G, in insert mode.
+        assert!(!idle_claude(&rows(&["what is going on", "~", "~", "/tmp/claude-prompt-f92a.md [+]      1,3   All", "-- INSERT --"])));
+    }
 
     #[test]
     fn spinner() {

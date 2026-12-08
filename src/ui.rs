@@ -3775,8 +3775,13 @@ impl App {
             // gets from the terminal: tell each session when it appears and
             // on every light/dark switch. Typed as input, this also reaches
             // Claude inside tmux, which answers its startup colour query itself.
+            // Forget it was told only once the pane has been a shell for a
+            // minute (Claude quit), not when Ctrl+G's vim hides Claude for a
+            // moment: typed into vim, the report is Esc, then `n` (search).
             if status == Status::Shell {
-                ui.told_light = None;
+                if ui.since.elapsed() >= Duration::from_secs(60) {
+                    ui.told_light = None;
+                }
             } else if ui.told_light != Some(light) {
                 ui.told_light = Some(light);
                 p.write(if light { &b"\x1b[?997;2n"[..] } else { &b"\x1b[?997;1n"[..] });

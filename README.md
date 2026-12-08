@@ -61,6 +61,9 @@ that was squashed before.
 - **A real terminal.** wgpu rendering, alacritty's terminal core, 50k lines of
   scrollback, mouse selection, Ctrl+click links (OSC 8 and plain URLs),
   splits, and themes (built-in, or any [themer](docs/themes.md) theme).
+- **Easy on the battery.** It draws only when something changes: a working
+  session's spinner turns at 12 frames a second, not the display's rate, and
+  a minimized window draws nothing ([docs/power.md](docs/power.md)).
 
 ![Dashboard: every session as a live tile](docs/screenshots/grid.png)
 
@@ -145,7 +148,7 @@ theme. The choice is remembered.
 
 More detail in [docs/](docs): [hosts](docs/hosts.md), [status](docs/status.md),
 [scrollback](docs/scrollback.md), [splits](docs/splits.md), [tasks](docs/tasks.md), [bus](docs/bus.md),
-[links](docs/links.md), [themes](docs/themes.md).
+[links](docs/links.md), [themes](docs/themes.md), [power](docs/power.md).
 
 ## License
 

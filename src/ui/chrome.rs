@@ -2,7 +2,7 @@
 //! chamfered geometry, hairlines, tracked mono meta-text, light that follows
 //! session state. No post-processing — every pixel here is a crisp shape.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::Dimensions;
 
@@ -14,6 +14,13 @@ use crate::glyphs::{Font, TextLayout};
 use crate::theme::{mix, with_alpha, Rgba};
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// Spinner frames a second: a working session redraws only this often, not
+/// at the display's rate, since nothing else on screen moves for it.
+const SPINNER_FPS: f32 = 12.0;
+/// The same with punkterm in the background: still visibly turning.
+const SPINNER_FPS_BACKGROUND: f32 = 4.0;
+/// Frames a second for the overview's breathing outline on a blocked session.
+const BREATHE_FPS: f32 = 30.0;
 const SCRAMBLE: &[char] = &['<', '>', '/', '\\', '_', '-', '=', '+', '*', '#', '[', ']', '%', '0', '1', '?'];
 const DECODE_SECS: f32 = 0.34;
 
@@ -75,6 +82,7 @@ impl App {
         if self.glyphs.run_cache_len() > 4096 {
             self.glyphs.clear_runs();
         }
+        self.wake_at = None;
         let mut animating = false;
         let mut q = Vec::with_capacity(8192);
         let l = self.layout();
@@ -85,7 +93,10 @@ impl App {
         self.header(&mut q, &l);
         self.tasks_rail(&mut q, &l);
         self.timeline_rail(&mut q, &l);
-        animating |= self.ui.iter().any(|u| u.status == Status::Working);
+        if self.ui.iter().any(|u| u.status == Status::Working) {
+            let fps = if self.focused { SPINNER_FPS } else { SPINNER_FPS_BACKGROUND };
+            self.wake_tick(fps);
+        }
 
         // Terminal. Switching sessions wipes the new one in behind a hairline.
         let pad = self.px(14.0);
@@ -130,7 +141,18 @@ impl App {
         self.resume_layer(&mut q);
         self.help_layer(&mut q, dt, &mut animating);
         self.prompt_layer(&mut q, dt, &mut animating);
-        (q, animating || self.size_pending())
+        if let Some(t) = self.size_due() {
+            self.wake_by(t);
+        }
+        (q, animating)
+    }
+
+    /// Wake for the next step of a motion that ticks `fps` times a second
+    /// on the shared clock (so every spinner on screen turns together).
+    fn wake_tick(&mut self, fps: f32) {
+        let t = self.epoch.elapsed().as_secs_f32();
+        let next = ((t * fps).floor() + 1.0) / fps;
+        self.wake_by(self.epoch + Duration::from_secs_f32(next));
     }
 
     // ------------------------------------------------------------ primitives
@@ -2358,7 +2380,7 @@ impl App {
                 }
                 order += 1;
                 let r = Rect { y: base.y + (1.0 - a) * self.px(12.0), ..base };
-                self.tile(q, i, r, a, preview_lines, line_h, time, animating);
+                self.tile(q, i, r, a, preview_lines, line_h, time);
             }
             y += members.len().div_ceil(cols) as f32 * (tile_h + gap) + self.px(8.0);
         }
@@ -2366,7 +2388,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn tile(&mut self, q: &mut Vec<Quad>, i: usize, r: Rect, a: f32, lines: usize, line_h: f32, time: f32, animating: &mut bool) {
+    fn tile(&mut self, q: &mut Vec<Quad>, i: usize, r: Rect, a: f32, lines: usize, line_h: f32, time: f32) {
         let t = self.theme.clone();
         let selected = i == self.overview_sel;
         let status = self.ui[i].status;
@@ -2393,7 +2415,7 @@ impl App {
         if status == Status::Blocked {
             let breathe = 0.5 + 0.5 * (time * std::f32::consts::TAU / 1.8).sin();
             self.shape(q, r, with_alpha(t.alert, (0.04 + 0.05 * breathe) * a), Some(with_alpha(t.alert, (0.4 + 0.5 * breathe) * a)), cuts);
-            *animating = true;
+            self.wake_tick(BREATHE_FPS);
         }
 
         let p = &self.panes[i];

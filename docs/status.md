@@ -28,6 +28,10 @@ red "awaiting permission" line; the card itself is highlighted only when it
 is the selected session, so the two are never confused. (In the Ctrl+Shift+D
 grid, a Blocked tile still pulses red.)
 
+The `RUN` spinner turns 12 times a second (4 with punkterm in the
+background), and a working session redraws the window only that often; see
+[power.md](power.md).
+
 ## Model
 
 The session header's second line names the model a Claude session is

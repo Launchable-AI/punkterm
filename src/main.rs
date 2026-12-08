@@ -144,11 +144,37 @@ fn main() {
     let el = EventLoop::<()>::with_user_event().build().expect("event loop");
     el.set_control_flow(ControlFlow::Wait);
     let proxy = el.create_proxy();
-    let mut win = Win { theme: Some(theme), theme_flag: args.theme.is_some(), cmds: args.cmds, hosts: args.hosts, proxy, state: None, mods: ModifiersState::empty(), mouse: (0.0, 0.0) };
+    let mut win = Win { theme: Some(theme), theme_flag: args.theme.is_some(), cmds: args.cmds, hosts: args.hosts, proxy, woke: Arc::new(AtomicBool::new(false)), frames: FrameRate::new(), occluded: false, state: None, mods: ModifiersState::empty(), mouse: (0.0, 0.0) };
     el.run_app(&mut win).expect("run");
 }
 
 // ---------------------------------------------------------------- windowed
+
+/// With PUNKTERM_DEBUG set, prints frames drawn per second every 5 seconds:
+/// how to check punkterm stays quiet when nothing moves.
+struct FrameRate {
+    on: bool,
+    since: Instant,
+    n: u32,
+}
+
+impl FrameRate {
+    fn new() -> Self {
+        FrameRate { on: std::env::var_os("PUNKTERM_DEBUG").is_some(), since: Instant::now(), n: 0 }
+    }
+
+    fn tick(&mut self) {
+        if !self.on {
+            return;
+        }
+        self.n += 1;
+        let s = self.since.elapsed().as_secs_f32();
+        if s >= 5.0 {
+            eprintln!("punkterm: {:.1} frames/s", self.n as f32 / s);
+            (self.since, self.n) = (Instant::now(), 0);
+        }
+    }
+}
 
 struct Gpu {
     window: Arc<Window>,
@@ -163,6 +189,11 @@ struct Win {
     cmds: Vec<String>,
     hosts: Vec<String>,
     proxy: EventLoopProxy<()>,
+    /// Set while a session-output wakeup is queued (see `resumed`).
+    woke: Arc<AtomicBool>,
+    frames: FrameRate,
+    /// The window system's last word on whether the window is covered.
+    occluded: bool,
     state: Option<(Gpu, App)>,
     mods: ModifiersState,
     mouse: (f64, f64),
@@ -182,7 +213,9 @@ impl ApplicationHandler for Win {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone())));
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            // A terminal needs no discrete GPU: on a hybrid laptop, asking for
+            // one keeps it powered up the whole time punkterm is open.
+            power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
             ..Default::default()
@@ -212,13 +245,14 @@ impl ApplicationHandler for Win {
         surface.configure(&device, &config);
         let renderer = gfx::Renderer::new(device, queue, config.format);
 
-        let woke = Arc::new(AtomicBool::new(false));
+        // One wakeup in flight at a time: a burst of output from the sessions
+        // is one event, and `user_event` clears the flag before it reads.
+        let woke = self.woke.clone();
         let proxy = self.proxy.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             if !woke.swap(true, Ordering::AcqRel) {
                 let _ = proxy.send_event(());
             }
-            woke.store(false, Ordering::Release);
         });
         let mut app = App::new(self.theme.take().unwrap(), window.scale_factor() as f32, (size.width, size.height), wake);
         app.alpha_ok = alpha_ok;
@@ -240,15 +274,19 @@ impl ApplicationHandler for Win {
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
-        // The HUD clock ticks once a second even when nothing else moves.
+        // The frame's own deadline came: a spinner step, a settling resize, or
+        // the HUD clock's second.
         if let (StartCause::ResumeTimeReached { .. }, Some((gpu, _))) = (cause, &self.state) {
             gpu.window.request_redraw();
         }
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        self.woke.store(false, Ordering::Release);
         if let Some((gpu, app)) = &mut self.state {
-            if app.pump() {
+            // Out of sight, sessions are still read (status, sounds), but
+            // nothing is drawn until the window shows again.
+            if app.pump() && !app.out_of_sight {
                 gpu.window.request_redraw();
             }
             if app.quit {
@@ -275,9 +313,19 @@ impl ApplicationHandler for Win {
                 app.resize(app.size, scale_factor as f32);
                 gpu.window.request_redraw();
             }
+            WindowEvent::Occluded(o) => {
+                self.occluded = o;
+                app.out_of_sight = o;
+                if !o {
+                    gpu.window.request_redraw();
+                }
+            }
             WindowEvent::Focused(f) => {
                 app.focused = f;
                 if f {
+                    // Focused means on screen, whatever was last reported.
+                    self.occluded = false;
+                    app.out_of_sight = false;
                     app.fit_soon();
                 }
                 if let Some(p) = app.active_pane() {
@@ -894,13 +942,24 @@ impl ApplicationHandler for Win {
                 gpu.renderer.draw(&view, (gpu.config.width, gpu.config.height), bg, &quads);
                 gpu.window.pre_present_notify();
                 gpu.renderer.queue.present(frame);
-                if animating {
+                // Schedule the next frame: at the next vsync only while
+                // something glides; otherwise when the next step is due (a
+                // spinner, a settling resize) or the HUD clock's next second.
+                // Minimized (X11 reports no occlusion under a compositor, so
+                // look when unfocused), only a settling resize still counts.
+                let wake = app.take_wake();
+                app.out_of_sight = self.occluded || (!app.focused && gpu.window.is_minimized() == Some(true));
+                if app.out_of_sight {
+                    el.set_control_flow(app.size_due().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+                } else if animating {
                     gpu.window.request_redraw();
                     el.set_control_flow(ControlFlow::Wait);
                 } else {
                     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_millis()).unwrap_or(0);
-                    el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(1000 - ms as u64 + 5)));
+                    let clock = Instant::now() + Duration::from_millis(1000 - ms as u64 + 5);
+                    el.set_control_flow(ControlFlow::WaitUntil(wake.map_or(clock, |w| w.min(clock))));
                 }
+                self.frames.tick();
                 if app.quit {
                     el.exit();
                 }

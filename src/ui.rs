@@ -269,6 +269,9 @@ pub struct App {
     ui: Vec<SessionUi>,
     pub active: usize,
     pub focused: bool,
+    /// The window is out of sight (occluded or minimized): frames stop until
+    /// it shows again, though sessions keep being read.
+    pub out_of_sight: bool,
     next_id: u64,
     tx: Sender<(u64, Event)>,
     rx: Receiver<(u64, Event)>,
@@ -284,6 +287,10 @@ pub struct App {
     last_detect: Instant,
     epoch: Instant,
     dt: f32,
+    /// The latest time the next frame is needed by, for motion that steps
+    /// rather than glides (spinners, the HUD's timers). Set while building a
+    /// frame; see `take_wake`.
+    wake_at: Option<Instant>,
     ambient: Rgba,
     sys: SysStat,
     pub hosts: Vec<Host>,
@@ -498,6 +505,7 @@ impl App {
             ui: Vec::new(),
             active: 0,
             focused: true,
+            out_of_sight: false,
             next_id: 1,
             tx,
             rx,
@@ -512,6 +520,7 @@ impl App {
             last_detect: Instant::now(),
             epoch: Instant::now(),
             dt: 0.0,
+            wake_at: None,
             ambient: [0.0; 4],
             sys: SysStat::new(),
             hosts: vec![Host { name: "local".into(), ssh: None, color: None }],
@@ -3446,9 +3455,20 @@ impl App {
         self.size_due = Some(self.size_due.map_or(at, |t| t.max(at)));
     }
 
-    /// A resize is waiting to settle (keep frames coming until it does).
-    pub fn size_pending(&self) -> bool {
-        self.size_due.is_some()
+    /// When a waiting resize settles and tmux should hear of it.
+    pub fn size_due(&self) -> Option<Instant> {
+        self.size_due
+    }
+
+    /// Ask for a frame no later than `at`.
+    pub(crate) fn wake_by(&mut self, at: Instant) {
+        self.wake_at = Some(self.wake_at.map_or(at, |t| t.min(at)));
+    }
+
+    /// When the frame just built wants the next one, if not at the next
+    /// vsync (that is `frame`'s `animating`). Each frame states its own.
+    pub fn take_wake(&mut self) -> Option<Instant> {
+        self.wake_at.take()
     }
 
     /// Apply terminal events. Returns true if anything needs redrawing.

@@ -53,6 +53,10 @@ to mark them all at once. A session's mark is saved with the groups (by host
 and tmux pane id, so a tmux server restart can move it to a new session that
 reuses the id) and dropped when you close the session from punkterm.
 
+The open session's card is drawn over its mark: a heavy outline and a halo in
+the theme's accent, and a wider bar at its left edge, so it stands out even
+among tinted cards.
+
 ## Rolled up
 
 A rolled-up group's sessions are hidden from the rail and skipped by every

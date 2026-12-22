@@ -1,6 +1,6 @@
 # Themes
 
-Code: `src/theme.rs` (palettes, themer loading), `src/ui.rs` (`cycle_theme`, `detect`).
+Code: `src/theme.rs` (palettes, themer loading), `src/ui.rs` (`cycle_theme`, `detect`), `src/sysmode.rs` (title bar).
 
 ## Choosing a theme
 
@@ -26,6 +26,20 @@ The cycle is punkterm's built-in palettes in order, then every dark theme in
 A palette is a `Spec` in `theme.rs`. `surface` is the terminal background and
 `bg` the window around it (a shade deeper than `surface`); `alert`/`busy`/`ready`
 color session states and stay distinct from the accents.
+
+## Title bar
+
+The window's title bar follows the desktop's light/dark preference, not
+punkterm's theme (`src/sysmode.rs`). On X11, GNOME draws it from the window's
+`_GTK_THEME_VARIANT`, and a window that names none gets the GTK theme's
+default, which for Ubuntu's Yaru is dark even in light mode. winit can't read
+the preference there, so punkterm reads GNOME's
+`org.gnome.desktop.interface color-scheme` at start (`prefer-dark` is dark;
+`prefer-light` and `default` are light, unless the GTK theme is a `*-dark`
+one) and follows changes with `gsettings monitor`, which exits with punkterm.
+On Wayland, GNOME leaves the title bar to the app, and winit draws it
+(Adwaita style) in the same light or dark. Without gsettings (not GNOME) the
+title bar is left as it comes.
 
 ## Light/dark and Claude Code
 

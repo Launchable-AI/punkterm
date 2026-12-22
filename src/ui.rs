@@ -358,6 +358,13 @@ pub struct App {
     tl_busy: bool,
     /// The tasks rail is expanded (collapsed, a strip with a count).
     pub tasks_open: bool,
+    /// The tasks and timeline rails are hidden altogether (their ×): no
+    /// strip, no room taken, until their shortcut brings them back.
+    pub tasks_hidden: bool,
+    pub timeline_hidden: bool,
+    /// The × on each open rail's header, where drawn.
+    pub(super) tk_close: Rect,
+    pub(super) tl_close: Rect,
     /// Each host's sessions' background work, by tmux pane id.
     tasks: std::collections::HashMap<usize, crate::tasks::Host>,
     tasks_tx: Sender<(usize, Option<crate::tasks::Host>)>,
@@ -563,6 +570,10 @@ impl App {
             tl_last: None,
             tl_busy: false,
             tasks_open: false,
+            tasks_hidden: false,
+            timeline_hidden: false,
+            tk_close: Rect::default(),
+            tl_close: Rect::default(),
             tasks: Default::default(),
             tasks_tx,
             tasks_rx,
@@ -648,11 +659,13 @@ impl App {
         let m = self.px(14.0);
         let rail_w = self.px(self.rail_w);
         let rail = Rect { x: m, y: m, w: rail_w, h: h - 2.0 * m };
-        let tl_w = if self.timeline_open { self.px(340.0) } else { self.px(30.0) };
-        let tk_w = if self.tasks_open { self.px(self.tasks_w) } else { self.px(30.0) };
-        let panel = Rect { x: rail.x + rail_w + m, y: m, w: (w - rail_w - tk_w - tl_w - 5.0 * m).max(1.0), h: h - 2.0 * m };
-        let tasks = Rect { x: panel.x + panel.w + m, y: m, w: tk_w, h: h - 2.0 * m };
-        let timeline = Rect { x: tasks.x + tasks.w + m, y: m, w: tl_w, h: h - 2.0 * m };
+        // A hidden rail takes no room, nor the gap before it.
+        let tl_w = if self.timeline_hidden { 0.0 } else if self.timeline_open { self.px(340.0) } else { self.px(30.0) };
+        let tk_w = if self.tasks_hidden { 0.0 } else if self.tasks_open { self.px(self.tasks_w) } else { self.px(30.0) };
+        let (tk_gap, tl_gap) = (if self.tasks_hidden { 0.0 } else { m }, if self.timeline_hidden { 0.0 } else { m });
+        let panel = Rect { x: rail.x + rail_w + m, y: m, w: (w - rail_w - tk_w - tl_w - 3.0 * m - tk_gap - tl_gap).max(1.0), h: h - 2.0 * m };
+        let tasks = Rect { x: panel.x + panel.w + tk_gap, y: m, w: tk_w, h: h - 2.0 * m };
+        let timeline = Rect { x: tasks.x + tasks.w + tl_gap, y: m, w: tl_w, h: h - 2.0 * m };
         let header_h = self.px(50.0);
         let header = Rect { x: panel.x, y: panel.y, w: panel.w, h: header_h };
         let pad = self.px(14.0);
@@ -2179,6 +2192,8 @@ impl App {
         self.removed_hosts = p.removed_hosts.clone();
         self.timeline_open = p.timeline.unwrap_or(false);
         self.tasks_open = p.tasks.unwrap_or(false);
+        self.tasks_hidden = p.tasks_hidden.unwrap_or(false);
+        self.timeline_hidden = p.timeline_hidden.unwrap_or(false);
         self.tasks_w = p.tasks_width.unwrap_or(TASKS_W).clamp(TASKS_MIN, TASKS_MAX);
         self.tasks_detail = p.tasks_detail.unwrap_or(false);
         self.plan_collapsed = p.plan_collapsed.unwrap_or(false);
@@ -2207,6 +2222,8 @@ impl App {
             removed_hosts: self.removed_hosts.clone(),
             timeline: Some(self.timeline_open),
             tasks: Some(self.tasks_open),
+            tasks_hidden: Some(self.tasks_hidden),
+            timeline_hidden: Some(self.timeline_hidden),
             tasks_width: Some(self.tasks_w),
             tasks_detail: Some(self.tasks_detail),
             plan_collapsed: Some(self.plan_collapsed),
@@ -2218,15 +2235,29 @@ impl App {
     }
 
     /// Expand or collapse the tasks rail; the terminal takes up the rest.
+    /// A hidden rail comes back expanded.
     pub fn toggle_tasks(&mut self) {
-        self.tasks_open = !self.tasks_open;
+        self.tasks_open = self.tasks_hidden || !self.tasks_open;
+        self.tasks_hidden = false;
         self.save_prefs();
         self.resize(self.size, self.scale);
         // Fresh numbers as it opens.
         self.tasks_asked.clear();
     }
 
+    /// Hide the tasks rail altogether (its ×), until Ctrl+Shift+K.
+    pub fn hide_tasks(&mut self) {
+        self.tasks_hidden = true;
+        self.tasks_drag = false;
+        self.save_prefs();
+        self.resize(self.size, self.scale);
+        self.toast("TASKS HIDDEN // CTRL+SHIFT+K BRINGS THEM BACK");
+    }
+
     pub fn tasks_at(&self, x: f32, y: f32) -> bool {
+        if self.tasks_hidden {
+            return false;
+        }
         let r = self.layout().tasks;
         x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
     }
@@ -2240,6 +2271,10 @@ impl App {
     /// the header, close the rail.
     pub fn tasks_click(&mut self, x: f32, y: f32) {
         let inside = |r: &Rect| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+        if inside(&self.tk_close) {
+            self.hide_tasks();
+            return;
+        }
         if inside(&self.tk_toggle) {
             self.tasks_detail = !self.tasks_detail;
             self.tk_flipped.clear();
@@ -2285,7 +2320,7 @@ impl App {
     /// The open tasks rail's left edge (and the gap beside it) under (x, y):
     /// dragging it sets the rail's width.
     pub fn tasks_edge_at(&self, x: f32, y: f32) -> bool {
-        if !self.tasks_open {
+        if !self.tasks_open || self.tasks_hidden {
             return false;
         }
         let r = self.layout().tasks;
@@ -2330,7 +2365,7 @@ impl App {
 
     fn set_tasks_w(&mut self, w: f32) {
         // Never so wide the terminal panel goes under a useful width.
-        let timeline = if self.timeline_open { 340.0 } else { 30.0 };
+        let timeline = if self.timeline_hidden { -14.0 } else if self.timeline_open { 340.0 } else { 30.0 };
         let room = (self.size.0 as f32 / self.scale - self.rail_w - timeline - 5.0 * 14.0 - 560.0).max(TASKS_MIN);
         let w = w.clamp(TASKS_MIN, TASKS_MAX.min(room));
         if (w - self.tasks_w).abs() >= 1.0 {
@@ -2421,14 +2456,49 @@ impl App {
     }
 
     /// Expand or collapse the timeline rail; the terminal takes up the rest.
+    /// A hidden rail comes back expanded.
     pub fn toggle_timeline(&mut self) {
-        self.timeline_open = !self.timeline_open;
+        self.timeline_open = self.timeline_hidden || !self.timeline_open;
+        self.timeline_hidden = false;
         self.tl_scroll = 0.0;
         self.save_prefs();
         self.resize(self.size, self.scale);
     }
 
+    /// Hide the timeline rail altogether (its ×), until Ctrl+Shift+H.
+    pub fn hide_timeline(&mut self) {
+        self.timeline_hidden = true;
+        self.hover_tl = None;
+        self.save_prefs();
+        self.resize(self.size, self.scale);
+        self.toast("TIMELINE HIDDEN // CTRL+SHIFT+H BRINGS IT BACK");
+    }
+
+    /// Snapshots: where each rail's × was drawn.
+    pub fn tk_close_rect(&self) -> Rect {
+        self.tk_close
+    }
+
+    pub fn tl_close_rect(&self) -> Rect {
+        self.tl_close
+    }
+
+    /// Whether the pointer is on either rail's × (to light it).
+    pub fn on_rail_close(&self) -> bool {
+        let (x, y) = self.pointer;
+        [self.tk_close, self.tl_close].iter().any(|r| r.w > 0.0 && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+    }
+
+    /// Whether (x, y) is on the open timeline's ×.
+    pub fn timeline_close_at(&self, x: f32, y: f32) -> bool {
+        let r = self.tl_close;
+        self.timeline_open && !self.timeline_hidden && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+    }
+
     pub fn timeline_at(&self, x: f32, y: f32) -> bool {
+        if self.timeline_hidden {
+            return false;
+        }
         let r = self.layout().timeline;
         x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
     }

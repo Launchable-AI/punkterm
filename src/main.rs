@@ -2,6 +2,7 @@ mod anim;
 mod claude;
 mod clipboard;
 mod comms;
+mod sysmode;
 mod gfx;
 mod glyphs;
 mod resume;
@@ -33,7 +34,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, StartCause, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
-use winit::platform::wayland::WindowAttributesExtWayland;
+use winit::platform::wayland::{ActiveEventLoopExtWayland, WindowAttributesExtWayland};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::term::Spawn;
@@ -210,6 +211,8 @@ impl ApplicationHandler for Win {
             .with_inner_size(LogicalSize::new(1440.0, 900.0))
             .with_transparent(true);
         let window = Arc::new(el.create_window(attrs).expect("window"));
+        // The title bar: light or dark as the desktop is.
+        sysmode::follow(window.clone());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone())));
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -236,7 +239,21 @@ impl ApplicationHandler for Win {
         if std::env::var_os("PUNKTERM_DEBUG").is_some() {
             eprintln!("punkterm: surface formats {:?}, using {:?}", caps.formats, config.format);
         }
-        config.present_mode = wgpu::PresentMode::Fifo;
+        // Fifo (vsync) everywhere but Wayland. There Mesa paces Fifo with
+        // commit-timing stamps worked out from the last frame's presentation
+        // time, and a monitor that reports none (a DisplayLink dock's:
+        // "presented 0") gets a stamp ~584 years out: GNOME holds that frame,
+        // never asks for the next, and the window freezes as it moves onto
+        // that monitor. Mailbox carries no stamps, and winit already paces
+        // redraws to the compositor's frame callbacks.
+        config.present_mode = if el.is_wayland() && caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::Fifo
+        };
+        if std::env::var_os("PUNKTERM_DEBUG").is_some() {
+            eprintln!("punkterm: present modes {:?}, using {:?}", caps.present_modes, config.present_mode);
+        }
         // Transparency needs a premultiplied surface; without one, stay opaque.
         let alpha_ok = caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied);
         if alpha_ok {
@@ -314,6 +331,9 @@ impl ApplicationHandler for Win {
                 gpu.window.request_redraw();
             }
             WindowEvent::Occluded(o) => {
+                if std::env::var_os("PUNKTERM_DEBUG").is_some() {
+                    eprintln!("punkterm: occluded {o}");
+                }
                 self.occluded = o;
                 app.out_of_sight = o;
                 if !o {
@@ -766,7 +786,12 @@ impl ApplicationHandler for Win {
                     gpu.window.request_redraw();
                     return;
                 }
+                let was_on_x = app.on_rail_close();
                 app.pointer = (position.x as f32, position.y as f32);
+                // The rails' × light up under the pointer.
+                if app.on_rail_close() != was_on_x {
+                    gpu.window.request_redraw();
+                }
                 // A program that takes the mouse gets the motion it asked for.
                 if app.mouse_report_motion(position.x as f32, position.y as f32) {
                     return;
@@ -861,8 +886,12 @@ impl ApplicationHandler for Win {
                     }
                     gpu.window.request_redraw();
                 } else if app.timeline_at(mx, my) {
-                    // The collapsed strip opens it; the open rail's header closes it.
-                    if !app.timeline_open || app.timeline_header_at(my) {
+                    // The collapsed strip opens it; its × hides it; the open
+                    // rail's header collapses it.
+                    if app.timeline_close_at(mx, my) {
+                        app.hide_timeline();
+                        gpu.window.request_redraw();
+                    } else if !app.timeline_open || app.timeline_header_at(my) {
                         app.toggle_timeline();
                         gpu.window.request_redraw();
                     } else if app.timeline_click(mx, my) {
@@ -932,7 +961,17 @@ impl ApplicationHandler for Win {
                         gpu.window.request_redraw();
                         return;
                     }
-                    _ => return,
+                    other => {
+                        // No frame now (Timeout, or Occluded: GNOME on Wayland
+                        // says so mid-way through tiling or a workspace switch).
+                        // Try again shortly: nothing else may ask, and the
+                        // window would keep its old picture at its new size.
+                        if std::env::var_os("PUNKTERM_DEBUG").is_some() {
+                            eprintln!("punkterm: no frame: {other:?}");
+                        }
+                        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(100)));
+                        return;
+                    }
                 };
                 let view = frame.texture.create_view(&Default::default());
                 // Premultiplied clear: the gaps between panels show through.
@@ -1202,6 +1241,36 @@ fn snapshot(theme: Theme, args: &Args, path: &str) {
                 }
             }
             step(&mut app, 500);
+        }
+        // "rails[:xtk][:xtl][:back]": both rails open, with made-up tasks;
+        // click the tasks rail's ×, the timeline's ×; then bring both back
+        // as their shortcuts do.
+        Some(s) if s.starts_with("rails") => {
+            let opts: Vec<&str> = s.split(':').skip(1).collect();
+            app.tasks_open = true;
+            app.timeline_open = true;
+            app.fake_tasks();
+            app.resize(app.size, app.scale);
+            step(&mut app, 800);
+            let mid = |r: ui::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            if opts.contains(&"xtk") {
+                let (x, y) = mid(app.tk_close_rect());
+                app.tasks_click(x, y);
+                step(&mut app, 300);
+            }
+            if opts.contains(&"xtl") {
+                let (x, y) = mid(app.tl_close_rect());
+                if app.timeline_close_at(x, y) {
+                    app.hide_timeline();
+                }
+                step(&mut app, 300);
+            }
+            if opts.contains(&"back") {
+                app.toggle_tasks();
+                app.toggle_timeline();
+            }
+            println!("tasks hidden {} open {}, timeline hidden {} open {}", app.tasks_hidden, app.tasks_open, app.timeline_hidden, app.timeline_open);
+            step(&mut app, 600);
         }
         Some(s) if s.starts_with("timeline") => {
             // Not toggle_timeline: a snapshot must not save prefs.

@@ -163,12 +163,17 @@ impl App {
 
     /// A chamfered shape: `cuts` are the tl, tr, br, bl corner cuts in px.
     fn shape(&self, q: &mut Vec<Quad>, r: Rect, fill: Rgba, stroke: Option<Rgba>, cuts: [f32; 4]) {
+        self.shape_w(q, r, fill, stroke, cuts, 1.0);
+    }
+
+    /// `shape` with a stroke `width` px wide.
+    fn shape_w(&self, q: &mut Vec<Quad>, r: Rect, fill: Rgba, stroke: Option<Rgba>, cuts: [f32; 4], width: f32) {
         q.push(Quad {
             rect: [r.x, r.y, r.w, r.h],
             uv: cuts,
             color: fill,
             color2: stroke.unwrap_or([0.0; 4]),
-            params: [kind::RECT, 0.0, if stroke.is_some() { self.px(1.0).max(1.0) } else { 0.0 }, 0.0],
+            params: [kind::RECT, 0.0, if stroke.is_some() { self.px(width).max(1.0) } else { 0.0 }, 0.0],
             clip: NO_CLIP,
         });
     }
@@ -677,6 +682,14 @@ impl App {
             if picked {
                 self.shape(q, c, with_alpha(t.accent2, 0.10), Some(with_alpha(t.accent2, 0.9)), [cut, 0.0, 0.0, 0.0]);
             }
+            // The open session: a soft halo and a heavy accent outline, drawn
+            // over any colour mark so it still stands out among tinted cards.
+            if active {
+                let g = self.px(3.0);
+                let halo = Rect { x: c.x - g, y: c.y - g, w: c.w + 2.0 * g, h: c.h + 2.0 * g };
+                self.shape(q, halo, [0.0; 4], Some(with_alpha(t.accent, 0.5 * appear)), [cut + g * 0.6, 0.0, 0.0, 0.0]);
+                self.shape_w(q, c, [0.0; 4], Some(with_alpha(t.accent, appear)), [cut, 0.0, 0.0, 0.0], 2.0);
+            }
 
             let p = &self.panes[i];
             let title = if p.title.is_empty() { p.subtitle.clone() } else { super::clean_title(&p.title) };
@@ -831,7 +844,7 @@ impl App {
             let c = l.cards[self.active];
             let inset = if c.h < self.px(40.0) { self.px(8.0) } else { self.px(14.0) };
             let ih = c.h - inset - self.px(10.0);
-            self.rect(q, Rect { x: c.x, y: self.indicator.value + inset, w: self.px(2.0), h: ih }, t.accent, 0.0, NO_CLIP);
+            self.rect(q, Rect { x: c.x, y: self.indicator.value + inset, w: self.px(4.0), h: ih }, t.accent, 0.0, NO_CLIP);
         }
 
         // Footer: PLAN (every account on the session's host) and LOAD, each
@@ -982,8 +995,8 @@ const KEYS_SESSIONS: &[(&str, &str)] = &[
     ("⌃⇧1–9  ⌃␣ 12", "Jump to session (number as shown)"),
     ("⌃⇧␣", "Next session that needs you"),
     ("⌃⇧D", "Session grid (dashboard)"),
-    ("⌃⇧H", "Conversation timeline (right rail)"),
-    ("⌃⇧K", "Background tasks: agents, shells (right rail)"),
+    ("⌃⇧H", "Timeline rail: open, close, bring back"),
+    ("⌃⇧K", "Tasks rail (agents, shells): same"),
     ("⌃⇧U", "Plan usage, every account"),
     ("⌃⇧J", "Agent bus: jotbus-local messages"),
 ];
@@ -1031,8 +1044,28 @@ impl App {
     /// The conversation in the active pane, newest at the bottom: your
     /// prompts, Claude's replies, and runs of tool calls folded into one
     /// line. Collapsed, a strip of ticks, one per event.
+    /// A rail's × (hide it), its right edge at `right`, top at `y`; lit while
+    /// the pointer is on it. Returns where it can be clicked.
+    fn close_x(&mut self, q: &mut Vec<Quad>, right: f32, y: f32) -> Rect {
+        let t = self.theme.clone();
+        let s = self.px(18.0);
+        let hit = Rect { x: right - s, y, w: s, h: s };
+        let (px, py) = self.pointer;
+        let hot = px >= hit.x && px <= hit.x + hit.w && py >= hit.y && py <= hit.y + hit.h;
+        if hot {
+            self.shape(q, hit, with_alpha(t.alert, 0.18), Some(with_alpha(t.alert, 0.6)), [0.0; 4]);
+        }
+        let xw = self.measure("×", Font::Ui, 14.0, 700, 0.0);
+        self.label(q, "×", Font::Ui, 14.0, 700, 0.0, hit.x + (s - xw) / 2.0, y + self.px(1.0), if hot { t.alert } else { t.muted });
+        hit
+    }
+
     fn timeline_rail(&mut self, q: &mut Vec<Quad>, l: &Layout) {
         use crate::timeline::Kind;
+        self.tl_close = Rect::default();
+        if self.timeline_hidden {
+            return;
+        }
         let t = self.theme.clone();
         let r = l.timeline;
         let c = self.px(18.0);
@@ -1085,9 +1118,12 @@ impl App {
         let right = r.x + r.w - self.px(18.0);
         let pw = self.label(q, "TIME", Font::Ui, 12.0, 800, 3.0, x, r.y + self.px(17.0), t.accent);
         self.label(q, "LINE", Font::Ui, 12.0, 800, 3.0, x + pw + self.px(3.0), r.y + self.px(17.0), t.fg);
+        // × hides the rail altogether; Ctrl+Shift+H brings it back.
+        self.tl_close = self.close_x(q, right, r.y + self.px(12.0));
+        let right_k = self.tl_close.x - self.px(8.0);
         let keys = "⌃⇧H";
         let kw = self.measure(keys, Font::Mono, 9.5, 500, 0.0);
-        self.label(q, keys, Font::Mono, 9.5, 500, 0.0, right - kw, r.y + self.px(19.0), t.muted);
+        self.label(q, keys, Font::Mono, 9.5, 500, 0.0, right_k - kw, r.y + self.px(19.0), t.muted);
         let asks = items.iter().filter(|i| i.0 == Kind::Ask).count();
         let title = tl.as_ref().map(|t| t.title.to_uppercase()).filter(|s| !s.is_empty()).unwrap_or_else(|| "SESSION".into());
         let count = format!("{asks} ASKED");
@@ -1184,6 +1220,10 @@ impl App {
     /// a strip with the active session's running count and a tick for each.
     fn tasks_rail(&mut self, q: &mut Vec<Quad>, l: &Layout) {
         use crate::tasks::{Kind, State};
+        self.tk_close = Rect::default();
+        if self.tasks_hidden {
+            return;
+        }
         let t = self.theme.clone();
         let r = l.tasks;
         let c = self.px(18.0);
@@ -1232,13 +1272,16 @@ impl App {
         let x = r.x + self.px(18.0);
         let right = r.x + r.w - self.px(18.0);
         self.label(q, "TASKS", Font::Ui, 12.0, 800, 3.0, x, r.y + self.px(17.0), t.accent);
+        // × hides the rail altogether; Ctrl+Shift+K brings it back.
+        self.tk_close = self.close_x(q, right, r.y + self.px(12.0));
+        let right_k = self.tk_close.x - self.px(8.0);
         let keys = "⌃⇧K";
         let kw = self.measure(keys, Font::Mono, 9.5, 500, 0.0);
-        self.label(q, keys, Font::Mono, 9.5, 500, 0.0, right - kw, r.y + self.px(19.0), t.muted);
+        self.label(q, keys, Font::Mono, 9.5, 500, 0.0, right_k - kw, r.y + self.px(19.0), t.muted);
         // DETAIL / BRIEF: every task's steps shown, or only those clicked.
         let word = if self.tasks_detail { "DETAIL" } else { "BRIEF" };
-        let cw = self.chip(q, word, if self.tasks_detail { t.accent2 } else { t.muted }, right - kw - self.px(12.0), r.y + self.px(24.0), self.tasks_detail);
-        self.tk_toggle = Rect { x: right - kw - self.px(12.0) - cw - self.px(4.0), y: r.y + self.px(12.0), w: cw + self.px(8.0), h: self.px(24.0) };
+        let cw = self.chip(q, word, if self.tasks_detail { t.accent2 } else { t.muted }, right_k - kw - self.px(12.0), r.y + self.px(24.0), self.tasks_detail);
+        self.tk_toggle = Rect { x: right_k - kw - self.px(12.0) - cw - self.px(4.0), y: r.y + self.px(12.0), w: cw + self.px(8.0), h: self.px(24.0) };
         let count = |kind: Kind, one: &str| -> Option<String> {
             let n = mine.running(kind);
             (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "S" }))

@@ -9,6 +9,13 @@ the timeline: what the selected session's **sub-agents** and **background
 shells** are doing. A card in the session rail says "2 agents · 3 shells";
 this says which, and what each is up to.
 
+**Hiding.** The **×** at the right of the open rail's header hides it
+altogether: no strip, no room taken, so the terminal gets the width. The
+timeline rail has the same ×. **Ctrl+Shift+K** (tasks) or **Ctrl+Shift+H**
+(timeline) brings a hidden rail back, open. Hidden stays hidden across
+restarts (`tasks_hidden`, `timeline_hidden` in punkterm's prefs). While
+hidden, the tasks are still read, every 20 s, as for the strip.
+
 Each task shows:
 
 - **AGENT** (round dot) or **SHELL** (square dot), filled while running.

@@ -31,13 +31,15 @@ that was squashed before.
 - **Conversation timeline.** A collapsible right rail (**Ctrl+Shift+H**) lists
   the active session's prompts, Claude's replies and its tool calls, read from
   the session's transcript on its host. Click an entry to scroll the terminal
-  back to it.
+  back to it. Its **×** hides the rail altogether, strip and all, until
+  Ctrl+Shift+H brings it back.
 - **Background tasks.** A second right rail (**Ctrl+Shift+K**) shows what the
   active session's sub-agents and background shells are doing: each one's
   description, its last tool call or line of output, and whether it is
   running, done or failed; click one (or toggle DETAIL) for its live steps
   or output; plus the other sessions with work running. Drag its edge to
-  widen it (see [docs/tasks.md](docs/tasks.md)).
+  widen it, or click its **×** to hide it until Ctrl+Shift+K (see
+  [docs/tasks.md](docs/tasks.md)).
 - **Dashboard.** **Ctrl+Shift+D** shows every session as a live tile.
 - **Agents talking to each other.** **Ctrl+Shift+J** shows the
   [jotbus-local](https://jotbus.com) traffic between agents on a host: who
@@ -112,8 +114,8 @@ Remote hosts need tmux; the Claude features also need `python3`.
 | Ctrl+Shift+1–9, Ctrl+Space 1 2 | Jump to a session by its number (12 and up too) |
 | Ctrl+Shift+Space | Next session that needs you |
 | Ctrl+Shift+D | Dashboard |
-| Ctrl+Shift+H | Conversation timeline |
-| Ctrl+Shift+K | Background tasks: agents and shells |
+| Ctrl+Shift+H | Conversation timeline: expand or collapse; brings it back when hidden |
+| Ctrl+Shift+K | Background tasks (agents and shells): expand or collapse; brings it back when hidden |
 | Ctrl+Shift+U | Plan usage for every account on your hosts |
 | Ctrl+Shift+J | Agent bus: jotbus-local messages between sessions ([docs/bus.md](docs/bus.md)) |
 | ↺ beside a host | Resume one of its recent Claude sessions (type to search them) |
@@ -143,7 +145,7 @@ theme. The choice is remembered.
 | Path | What |
 |---|---|
 | `~/.config/punkterm/config.toml` | Hosts (optional; punkterm never writes it) |
-| `~/.local/state/punkterm/state.toml` | Theme, opacity, sound, saved hosts, timeline and tasks rails open |
+| `~/.local/state/punkterm/state.toml` | Theme, opacity, sound, saved hosts, timeline and tasks rails open, collapsed or hidden |
 | `~/.cache/punkterm/` | ssh control sockets, generated sounds |
 
 More detail in [docs/](docs): [hosts](docs/hosts.md), [status](docs/status.md),

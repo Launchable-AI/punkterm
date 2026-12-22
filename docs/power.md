@@ -35,6 +35,23 @@ at a time: a burst of output is read in one go, not as an event per chunk.
 punkterm asks wgpu for the low-power GPU, so on a laptop with two GPUs it
 stays on the integrated one.
 
+## Presenting frames (vsync)
+
+On X11 frames are presented in `Fifo` (vsync). On Wayland punkterm uses
+`Mailbox` when the GPU offers it: winit already paces redraws to the
+compositor's frame callbacks, and Mesa's `Fifo` there is unsafe. Mesa paces
+`Fifo` with commit-timing stamps worked out from the previous frame's
+presentation time, and a monitor that reports none (seen on monitors behind a
+DisplayLink dock, which report `presented` with a zero time) gets a stamp
+centuries ahead. GNOME then holds that frame and never sends another frame
+callback: the window stops drawing as it moves onto that monitor, and tiling,
+maximizing or dragging it leaves a stale picture in a resized frame.
+
+A frame the surface can't give (`Timeout`, `Occluded`) is retried 100 ms
+later rather than dropped, so a window caught mid-animation still redraws.
+`PUNKTERM_DEBUG=1` prints the present modes on offer and the one used, and
+any frame not given.
+
 ## Checking it
 
 Run with `PUNKTERM_DEBUG=1` and punkterm prints the frames drawn per second

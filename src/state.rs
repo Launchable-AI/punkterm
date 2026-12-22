@@ -16,6 +16,9 @@ pub struct Prefs {
     pub timeline: Option<bool>,
     /// The tasks rail is expanded.
     pub tasks: Option<bool>,
+    /// The tasks and timeline rails are hidden altogether (their ×).
+    pub tasks_hidden: Option<bool>,
+    pub timeline_hidden: Option<bool>,
     /// The tasks rail's width, as dragged (logical px).
     pub tasks_width: Option<f32>,
     /// The tasks rail shows every task's steps.
@@ -61,6 +64,8 @@ pub fn load() -> Prefs {
             .unwrap_or_default(),
         timeline: get("timeline").and_then(|v| v.as_bool()),
         tasks: get("tasks").and_then(|v| v.as_bool()),
+        tasks_hidden: get("tasks_hidden").and_then(|v| v.as_bool()),
+        timeline_hidden: get("timeline_hidden").and_then(|v| v.as_bool()),
         tasks_width: get("tasks_width").and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).map(|f| f as f32),
         tasks_detail: get("tasks_detail").and_then(|v| v.as_bool()),
         plan_collapsed: get("plan_collapsed").and_then(|v| v.as_bool()),
@@ -113,6 +118,12 @@ pub fn save(p: &Prefs) {
     }
     if let Some(v) = p.tasks {
         t.insert("tasks".into(), v.into());
+    }
+    if let Some(v) = p.tasks_hidden {
+        t.insert("tasks_hidden".into(), v.into());
+    }
+    if let Some(v) = p.timeline_hidden {
+        t.insert("timeline_hidden".into(), v.into());
     }
     if let Some(v) = p.tasks_width {
         t.insert("tasks_width".into(), (v as f64).into());
